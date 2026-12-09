@@ -63,7 +63,7 @@ export interface Request {
 }
 
 export type Decision =
-  | { ok: true; rule: Rule; repositories: string[]; permissions: Record<string, Access> }
+  | { ok: true; rule: Pick<Rule, "name" | "repositories" | "permissions">; repositories: string[]; permissions: Record<string, Access> }
   | { ok: false; reason: string };
 
 export function decide(claims: Claims, req: Request, rules: Rule[] = RULES): Decision {
@@ -77,6 +77,11 @@ export function decide(claims: Claims, req: Request, rules: Rule[] = RULES): Dec
   if (!rule.events.includes(claims.event_name)) {
     return { ok: false, reason: `event ${claims.event_name} is not allowed for ${rule.name}` };
   }
+  return withinRule(rule, req);
+}
+
+/** Shared by both callers: the request must be a subset of the rule's maximum. */
+function withinRule(rule: Pick<Rule, "name" | "repositories" | "permissions">, req: Request): Decision {
 
   if (!Array.isArray(req.repositories) || req.repositories.length === 0) {
     return { ok: false, reason: "request must name at least one repository" };
@@ -105,4 +110,62 @@ export function decide(claims: Claims, req: Request, rules: Rule[] = RULES): Dec
   }
 
   return { ok: true, rule, repositories: [...req.repositories], permissions: { ...perms } };
+}
+
+// ---------------- Local callers (not GitHub Actions) ----------------
+//
+// A machine outside GitHub Actions proves itself with a high-entropy secret
+// whose SHA-256 the Worker holds (LOCAL_NIGHTLY_SHA256). It gets exactly one
+// rule. The App private key still never leaves the Worker.
+
+/**
+ * Repos the nightly improvement agent (runs on the "ubuntu" LXC) may open PRs
+ * on. Excludes forks, empty/demo repos and the security boundary itself
+ * (.github, token-broker, keys, gh-org-guard).
+ */
+export const NIGHTLY_REPOS: string[] = [
+  "3d_printing",
+  "AiBuddy",
+  "auth",
+  "blog",
+  "chat",
+  "chatwoot-aswincloud",
+  "console",
+  "eltwise-ops-config",
+  "filaments-shop",
+  "flaredesk",
+  "flaredesk-build-history",
+  "ghadiff",
+  "github_security",
+  "ig-voice-reply",
+  "invoicer",
+  "portfolio",
+  "portfolio_internal",
+  "pr-review-checker",
+  "pr-sentinel",
+  "provision",
+  "resume",
+  "shiptrack",
+  "softurl-download-bot",
+  "status-page",
+  "tejprint",
+  "tg-torrent",
+  "ttnn-ops-coverage",
+  "ttnn-performance-dashboard",
+  "ttnn-web-calculator",
+  "ttperf",
+  "whatsapp_bot",
+  "word-game-bot",
+];
+
+export const LOCAL_NIGHTLY_RULE = {
+  name: "nightly-local",
+  repositories: NIGHTLY_REPOS,
+  // Push a nightly/* branch and open a PR. No workflows/administration, and
+  // the bot's own review never counts, so nothing merges without a human.
+  permissions: { contents: "write", pull_requests: "write", metadata: "read" } as Record<string, Access>,
+};
+
+export function decideLocal(req: Request): Decision {
+  return withinRule(LOCAL_NIGHTLY_RULE, req);
 }

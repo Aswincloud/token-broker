@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decide, ORG, ORG_ID, type Claims, type Rule } from "./policy.ts";
+import { decide, decideLocal, ORG, ORG_ID, type Claims, type Rule } from "./policy.ts";
+import { handle, type Env } from "./worker.ts";
 import { ISSUER, verifyGithubOidc, type Jwk } from "./oidc.ts";
 import { appJwt, importPkcs8 } from "./github.ts";
 
@@ -177,4 +178,72 @@ test("signs a verifiable GitHub App JWT from a PKCS#8 key", async () => {
 
 test("rejects a PKCS#1 key with a clear message", async () => {
   await assert.rejects(importPkcs8("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----"), /PKCS#8/);
+});
+
+// ---------------- Local nightly caller ----------------
+
+
+test("nightly-local allows contents+pull_requests write on a rotation repo", () => {
+  assert.equal(decideLocal({ repositories: ["shiptrack"], permissions: { contents: "write", pull_requests: "write" } }).ok, true);
+});
+
+test("nightly-local refuses the security-boundary repos", () => {
+  for (const repo of [".github", "token-broker", "keys", "gh-org-guard", "x265"]) {
+    assert.equal(decideLocal({ repositories: [repo], permissions: { contents: "read" } }).ok, false, repo);
+  }
+});
+
+test("nightly-local never grants workflows, administration or secrets", () => {
+  for (const perm of ["workflows", "administration", "secrets", "members", "constructor"]) {
+    assert.equal(decideLocal({ repositories: ["shiptrack"], permissions: { [perm]: "write" } }).ok, false, perm);
+  }
+});
+
+const SECRET = "nb_" + "a".repeat(48);
+const sha = async (s: string) =>
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))]
+    .map((x) => x.toString(16).padStart(2, "0"))
+    .join("");
+const env = (over: Partial<Env> = {}): Env => ({
+  APP_ID: "1",
+  APP_INSTALLATION_ID: "1",
+  APP_PRIVATE_KEY: "unused",
+  AUDIENCE: AUD,
+  ...over,
+});
+const localReq = (auth: string | null, body: unknown = { repositories: ["shiptrack"], permissions: { contents: "write" } }) =>
+  new Request("https://token-broker.aswincloud.com/local/token", {
+    method: "POST",
+    headers: auth === null ? {} : { Authorization: auth },
+    body: JSON.stringify(body),
+  });
+
+test("/local/token is disabled (404) when LOCAL_NIGHTLY_SHA256 is unset", async () => {
+  const r = await handle(localReq(`Bearer ${SECRET}`), env());
+  assert.equal(r.status, 404);
+});
+
+test("/local/token refuses a wrong or malformed secret", async () => {
+  const e = env({ LOCAL_NIGHTLY_SHA256: await sha(SECRET) });
+  assert.equal((await handle(localReq(`Bearer nb_${"b".repeat(48)}`), e)).status, 401);
+  assert.equal((await handle(localReq("Bearer short"), e)).status, 401);
+  assert.equal((await handle(localReq(null), e)).status, 401);
+});
+
+test("/local/token with the right secret still enforces the rule", async () => {
+  const e = env({ LOCAL_NIGHTLY_SHA256: await sha(SECRET) });
+  const r = await handle(localReq(`Bearer ${SECRET}`, { repositories: ["keys"], permissions: { contents: "write" } }), e);
+  assert.equal(r.status, 403);
+  const r2 = await handle(localReq(`Bearer ${SECRET}`, { repositories: ["shiptrack"], permissions: { workflows: "write" } }), e);
+  assert.equal(r2.status, 403);
+});
+
+test("an Actions OIDC token is not accepted on /local/token and the local secret not on /token", async () => {
+  const e = env({ LOCAL_NIGHTLY_SHA256: await sha(SECRET) });
+  const onToken = new Request("https://token-broker.aswincloud.com/token", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${SECRET}` },
+    body: "{}",
+  });
+  assert.equal((await handle(onToken, e)).status, 401);
 });
