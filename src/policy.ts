@@ -161,8 +161,12 @@ export const NIGHTLY_REPOS: string[] = [
 export const LOCAL_NIGHTLY_RULE = {
   name: "nightly-local",
   repositories: NIGHTLY_REPOS,
-  // Push a nightly/* branch and open a PR. No workflows/administration, and
-  // the bot's own review never counts, so nothing merges without a human.
+  // Push a nightly/* branch and open a PR. No workflows/administration.
+  // contents:write CAN merge via the API: "never merges" is the runner's
+  // behaviour, backed by branch rules only where they exist (public repos
+  // require a review the App cannot give or bypass; private repos on the Free
+  // plan and repos without a review rule have none). Accepted because the
+  // runner's host already holds an org-admin gh login, a strict superset.
   permissions: { contents: "write", pull_requests: "write", metadata: "read" } as Record<string, Access>,
 };
 
