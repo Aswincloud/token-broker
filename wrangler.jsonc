@@ -10,7 +10,10 @@
   "vars": {
     "APP_ID": "1597322",
     "APP_INSTALLATION_ID": "119111837",
-    "AUDIENCE": "https://token-broker.aswincloud.com"
+    "AUDIENCE": "https://token-broker.aswincloud.com",
+    // aswincloud-merger (Dependabot auto-merge). Key: Worker secret MERGER_APP_PRIVATE_KEY.
+    "MERGER_APP_ID": "6165371",
+    "MERGER_APP_INSTALLATION_ID": "191616051"
   }
   // APP_PRIVATE_KEY is a Worker secret (wrangler secret put), never configured here.
 }
