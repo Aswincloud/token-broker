@@ -26,6 +26,12 @@ export interface Rule {
   repositories: string[];
   /** Maximum permissions. A request may ask for less, never more. */
   permissions: Record<string, Access>;
+  /**
+   * Which GitHub App mints the token. "bot" (default) is aswincloud-bot;
+   * "merger" is aswincloud-merger, the only App exempt from the code-owner
+   * review rule, so only rules that exist to merge may name it.
+   */
+  app?: "bot" | "merger";
 }
 
 export const ORG = "Aswincloud";
@@ -43,6 +49,21 @@ export const RULES: Rule[] = [
     events: ["schedule", "workflow_dispatch"],
     repositories: [".github"],
     permissions: { contents: "write", metadata: "read" },
+  },
+  {
+    // shiptrack's Dependabot auto-merge. The one write rule that allows a
+    // pull_request* event, deliberately: pull_request_target runs the workflow
+    // file from the BASE branch (job_workflow_ref is pinned to main below), so
+    // a PR cannot change the code that receives this token, and that workflow
+    // never checks out or runs PR code. It gates on the PR author being
+    // dependabot[bot] and on patch/minor updates before asking for a token.
+    name: "dependabot-merge",
+    app: "merger",
+    repository: `${ORG}/shiptrack`,
+    jobWorkflowRef: `${ORG}/shiptrack/.github/workflows/dependabot-automerge.yml@refs/heads/main`,
+    events: ["pull_request_target"],
+    repositories: ["shiptrack"],
+    permissions: { contents: "write", pull_requests: "write", checks: "read", metadata: "read" },
   },
 ];
 
@@ -63,7 +84,7 @@ export interface Request {
 }
 
 export type Decision =
-  | { ok: true; rule: Pick<Rule, "name" | "repositories" | "permissions">; repositories: string[]; permissions: Record<string, Access> }
+  | { ok: true; rule: Pick<Rule, "name" | "repositories" | "permissions" | "app">; repositories: string[]; permissions: Record<string, Access> }
   | { ok: false; reason: string };
 
 export function decide(claims: Claims, req: Request, rules: Rule[] = RULES): Decision {
@@ -81,7 +102,7 @@ export function decide(claims: Claims, req: Request, rules: Rule[] = RULES): Dec
 }
 
 /** Shared by both callers: the request must be a subset of the rule's maximum. */
-function withinRule(rule: Pick<Rule, "name" | "repositories" | "permissions">, req: Request): Decision {
+function withinRule(rule: Pick<Rule, "name" | "repositories" | "permissions" | "app">, req: Request): Decision {
 
   if (!Array.isArray(req.repositories) || req.repositories.length === 0) {
     return { ok: false, reason: "request must name at least one repository" };

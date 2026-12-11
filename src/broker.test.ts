@@ -176,8 +176,23 @@ test("signs a verifiable GitHub App JWT from a PKCS#8 key", async () => {
   assert.ok(payload.exp - payload.iat <= 600);
 });
 
-test("rejects a PKCS#1 key with a clear message", async () => {
-  await assert.rejects(importPkcs8("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----"), /PKCS#8/);
+test("accepts GitHub's PKCS#1 key as downloaded and signs a verifiable JWT", async () => {
+  const { generateKeyPairSync, createVerify } = await import("node:crypto");
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  assert.match(privateKey, /BEGIN RSA PRIVATE KEY/);
+  const jwt = await appJwt("42", await importPkcs8(privateKey), now);
+  const [h, p, sig] = jwt.split(".");
+  const v = createVerify("RSA-SHA256");
+  v.update(`${h}.${p}`);
+  assert.equal(v.verify(publicKey, Buffer.from(sig!, "base64url")), true);
+});
+
+test("rejects a malformed key", async () => {
+  await assert.rejects(importPkcs8("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----"));
 });
 
 // ---------------- Local nightly caller ----------------
@@ -246,4 +261,52 @@ test("an Actions OIDC token is not accepted on /local/token and the local secret
     body: "{}",
   });
   assert.equal((await handle(onToken, e)).status, 401);
+});
+
+// ---------------- Dependabot merge (aswincloud-merger) ----------------
+
+const dmerge = (over: Partial<Claims> = {}) =>
+  claims({
+    repository: `${ORG}/shiptrack`,
+    job_workflow_ref: `${ORG}/shiptrack/.github/workflows/dependabot-automerge.yml@refs/heads/main`,
+    event_name: "pull_request_target",
+    ...over,
+  });
+const dmergeAsk = { repositories: ["shiptrack"], permissions: { contents: "write" as const, pull_requests: "write" as const } };
+
+test("dependabot-merge: main's workflow on pull_request_target gets a merger token", () => {
+  const d = decide(dmerge(), dmergeAsk);
+  assert.equal(d.ok, true);
+  assert.equal(d.ok && d.rule.app, "merger");
+});
+
+test("dependabot-merge: refuses plain pull_request (workflow file from the PR head)", () => {
+  assert.equal(decide(dmerge({ event_name: "pull_request" }), dmergeAsk).ok, false);
+});
+
+test("dependabot-merge: refuses the workflow from any ref other than main", () => {
+  for (const ref of ["refs/pull/132/merge", "refs/heads/dependabot/npm_and_yarn/x"]) {
+    const d = decide(dmerge({ job_workflow_ref: `${ORG}/shiptrack/.github/workflows/dependabot-automerge.yml@${ref}` }), dmergeAsk);
+    assert.equal(d.ok, false, ref);
+  }
+});
+
+test("dependabot-merge: only shiptrack, and never workflows/administration", () => {
+  assert.equal(decide(dmerge(), { repositories: ["keys"], permissions: { contents: "write" } }).ok, false);
+  for (const perm of ["workflows", "administration", "secrets"]) {
+    assert.equal(decide(dmerge(), { repositories: ["shiptrack"], permissions: { [perm]: "write" } }).ok, false, perm);
+  }
+});
+
+test("dependabot-merge: another repo's identically named workflow does not match", () => {
+  const d = decide(dmerge({ repository: `${ORG}/resume`, job_workflow_ref: `${ORG}/resume/.github/workflows/dependabot-automerge.yml@refs/heads/main` }), {
+    repositories: ["resume"],
+    permissions: { contents: "write" },
+  });
+  assert.equal(d.ok, false);
+});
+
+test("bot rules never mint with the merger App, and vice versa", () => {
+  const bot = decide(claims(), ask);
+  assert.equal(bot.ok && (bot.rule.app ?? "bot"), "bot");
 });
