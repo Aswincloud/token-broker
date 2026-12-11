@@ -263,50 +263,57 @@ test("an Actions OIDC token is not accepted on /local/token and the local secret
   assert.equal((await handle(onToken, e)).status, 401);
 });
 
-// ---------------- Dependabot merge (aswincloud-merger) ----------------
+// ---------------- Dependabot merge (aswincloud-merger, org-wide) ----------------
 
-const dmerge = (over: Partial<Claims> = {}) =>
-  claims({
-    repository: `${ORG}/shiptrack`,
-    job_workflow_ref: `${ORG}/shiptrack/.github/workflows/dependabot-automerge.yml@refs/heads/main`,
-    event_name: "pull_request_target",
-    ...over,
-  });
-const dmergeAsk = { repositories: ["shiptrack"], permissions: { contents: "write" as const, pull_requests: "write" as const } };
+const DM_REF = `${ORG}/.github/.github/workflows/dependabot-merge.yml@refs/heads/main`;
+const dmerge = (repo: string, over: Partial<Claims> = {}) =>
+  claims({ repository: `${ORG}/${repo}`, job_workflow_ref: DM_REF, event_name: "pull_request_target", ...over });
+const own = (repo: string) => ({ repositories: [repo], permissions: { contents: "write" as const, pull_requests: "write" as const } });
 
-test("dependabot-merge: main's workflow on pull_request_target gets a merger token", () => {
-  const d = decide(dmerge(), dmergeAsk);
-  assert.equal(d.ok, true);
-  assert.equal(d.ok && d.rule.app, "merger");
+test("dependabot-merge: any org repo calling .github's workflow on main gets a merger token for itself", () => {
+  for (const repo of ["shiptrack", "resume", "invoicer", "3d_printing"]) {
+    const d = decide(dmerge(repo), own(repo));
+    assert.equal(d.ok, true, repo);
+    assert.equal(d.ok && d.rule.app, "merger");
+  }
 });
 
-test("dependabot-merge: refuses plain pull_request (workflow file from the PR head)", () => {
-  assert.equal(decide(dmerge({ event_name: "pull_request" }), dmergeAsk).ok, false);
+test("dependabot-merge: a caller can never get a token for ANOTHER repo", () => {
+  assert.equal(decide(dmerge("resume"), own("shiptrack")).ok, false);
+  assert.equal(decide(dmerge("resume"), { repositories: ["resume", "shiptrack"], permissions: { contents: "write" } }).ok, false);
 });
 
-test("dependabot-merge: refuses the workflow from any ref other than main", () => {
-  for (const ref of ["refs/pull/132/merge", "refs/heads/dependabot/npm_and_yarn/x"]) {
-    const d = decide(dmerge({ job_workflow_ref: `${ORG}/shiptrack/.github/workflows/dependabot-automerge.yml@${ref}` }), dmergeAsk);
+test("dependabot-merge: security-boundary repos are excluded", () => {
+  for (const repo of [".github", "token-broker", "keys", "gh-org-guard"]) {
+    assert.equal(decide(dmerge(repo), own(repo)).ok, false, repo);
+  }
+});
+
+test("dependabot-merge: refuses plain pull_request and the workflow from any ref but main", () => {
+  assert.equal(decide(dmerge("shiptrack", { event_name: "pull_request" }), own("shiptrack")).ok, false);
+  for (const ref of ["refs/heads/evil", "refs/pull/1/merge"]) {
+    const d = decide(dmerge("shiptrack", { job_workflow_ref: `${ORG}/.github/.github/workflows/dependabot-merge.yml@${ref}` }), own("shiptrack"));
     assert.equal(d.ok, false, ref);
   }
 });
 
-test("dependabot-merge: only shiptrack, and never workflows/administration", () => {
-  assert.equal(decide(dmerge(), { repositories: ["keys"], permissions: { contents: "write" } }).ok, false);
-  for (const perm of ["workflows", "administration", "secrets"]) {
-    assert.equal(decide(dmerge(), { repositories: ["shiptrack"], permissions: { [perm]: "write" } }).ok, false, perm);
-  }
-});
-
-test("dependabot-merge: another repo's identically named workflow does not match", () => {
-  const d = decide(dmerge({ repository: `${ORG}/resume`, job_workflow_ref: `${ORG}/resume/.github/workflows/dependabot-automerge.yml@refs/heads/main` }), {
-    repositories: ["resume"],
-    permissions: { contents: "write" },
-  });
+test("dependabot-merge: a same-named workflow in another repo does not match", () => {
+  const d = decide(dmerge("resume", { job_workflow_ref: `${ORG}/resume/.github/workflows/dependabot-merge.yml@refs/heads/main` }), own("resume"));
   assert.equal(d.ok, false);
 });
 
-test("bot rules never mint with the merger App, and vice versa", () => {
+test("dependabot-merge: other orgs and forks are refused", () => {
+  assert.equal(decide(dmerge("shiptrack", { repository_owner: "Evil", repository: "Evil/shiptrack" }), own("shiptrack")).ok, false);
+  assert.equal(decide(dmerge("shiptrack", { repository_owner_id: "1" }), own("shiptrack")).ok, false);
+});
+
+test("dependabot-merge: never workflows/administration/secrets", () => {
+  for (const perm of ["workflows", "administration", "secrets"]) {
+    assert.equal(decide(dmerge("shiptrack"), { repositories: ["shiptrack"], permissions: { [perm]: "write" } }).ok, false, perm);
+  }
+});
+
+test("bot rules mint with aswincloud-bot, not the merger App", () => {
   const bot = decide(claims(), ask);
   assert.equal(bot.ok && (bot.rule.app ?? "bot"), "bot");
 });

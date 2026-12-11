@@ -13,8 +13,14 @@ export type Access = "read" | "write";
 export interface Rule {
   /** Human label for logs. */
   name: string;
-  /** Exact `repository` claim, e.g. "Aswincloud/.github". */
+  /**
+   * Exact `repository` claim, e.g. "Aswincloud/.github", or "*" for a REUSABLE
+   * workflow called from any org repo. A "*" rule ignores `repositories`: the
+   * token is always scoped to the calling repo alone (never another repo).
+   */
   repository: string;
+  /** With repository "*": org repos that may never get this token. */
+  excludeRepos?: string[];
   /**
    * Exact `job_workflow_ref` claim:
    * "<owner>/<repo>/.github/workflows/<file>@refs/heads/main".
@@ -51,18 +57,21 @@ export const RULES: Rule[] = [
     permissions: { contents: "write", metadata: "read" },
   },
   {
-    // shiptrack's Dependabot auto-merge. The one write rule that allows a
-    // pull_request* event, deliberately: pull_request_target runs the workflow
-    // file from the BASE branch (job_workflow_ref is pinned to main below), so
-    // a PR cannot change the code that receives this token, and that workflow
-    // never checks out or runs PR code. It gates on the PR author being
-    // dependabot[bot] and on patch/minor updates before asking for a token.
+    // Org-wide Dependabot auto-merge: the reusable workflow in .github, called
+    // from each repo's thin caller. The one write rule that allows a
+    // pull_request* event, deliberately: callers use pull_request_target, so
+    // both the caller and this reusable file run from their BASE branches
+    // (job_workflow_ref pinned to .github's main below), and a PR cannot change
+    // the code that receives the token. That workflow never checks out or runs
+    // PR code, and gates on dependabot[bot] PRs and patch/minor updates first.
+    // The token is scoped to the calling repo only (repository "*").
     name: "dependabot-merge",
     app: "merger",
-    repository: `${ORG}/shiptrack`,
-    jobWorkflowRef: `${ORG}/shiptrack/.github/workflows/dependabot-automerge.yml@refs/heads/main`,
+    repository: "*",
+    excludeRepos: [".github", "token-broker", "keys", "gh-org-guard"],
+    jobWorkflowRef: wf(".github", "dependabot-merge.yml"),
     events: ["pull_request_target"],
-    repositories: ["shiptrack"],
+    repositories: [],
     permissions: { contents: "write", pull_requests: "write", checks: "read", metadata: "read" },
   },
 ];
@@ -91,14 +100,19 @@ export function decide(claims: Claims, req: Request, rules: Rule[] = RULES): Dec
   if (claims.repository_owner !== ORG || claims.repository_owner_id !== ORG_ID) {
     return { ok: false, reason: "caller is not in the organization" };
   }
+  const own = claims.repository.startsWith(`${ORG}/`) ? claims.repository.slice(ORG.length + 1) : "";
   const rule = rules.find(
-    (r) => r.repository === claims.repository && r.jobWorkflowRef === claims.job_workflow_ref,
+    (r) =>
+      r.jobWorkflowRef === claims.job_workflow_ref &&
+      (r.repository === claims.repository ||
+        (r.repository === "*" && own !== "" && !(r.excludeRepos ?? []).includes(own))),
   );
   if (!rule) return { ok: false, reason: "no rule for this workflow" };
   if (!rule.events.includes(claims.event_name)) {
     return { ok: false, reason: `event ${claims.event_name} is not allowed for ${rule.name}` };
   }
-  return withinRule(rule, req);
+  // A reusable-workflow rule only ever grants the caller's own repository.
+  return withinRule(rule.repository === "*" ? { ...rule, repositories: [own] } : rule, req);
 }
 
 /** Shared by both callers: the request must be a subset of the rule's maximum. */
