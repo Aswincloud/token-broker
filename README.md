@@ -56,7 +56,7 @@ steps:
 
 ```bash
 npm ci --ignore-scripts && npm test && npm run typecheck
-# GitHub hands out PKCS#1; the broker needs PKCS#8:
+# GitHub hands out PKCS#1; the broker accepts it as-is (or PKCS#8):
 openssl pkcs8 -topk8 -nocrypt -in app.pem -out app-pkcs8.pem
 npx wrangler secret put APP_PRIVATE_KEY < app-pkcs8.pem && shred -u app.pem app-pkcs8.pem
 npx wrangler deploy

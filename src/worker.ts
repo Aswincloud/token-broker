@@ -27,6 +27,11 @@ export interface Env {
    * /local/token is disabled.
    */
   LOCAL_NIGHTLY_SHA256?: string;
+  /** aswincloud-merger App (rules with app: "merger"). Unset = those rules fail closed. */
+  MERGER_APP_ID?: string;
+  MERGER_APP_INSTALLATION_ID?: string;
+  /** PEM (PKCS#1 as downloaded from GitHub, or PKCS#8). Worker secret only. */
+  MERGER_APP_PRIVATE_KEY?: string;
 }
 
 const jwks = cachedJwks();
@@ -78,10 +83,18 @@ export async function handle(req: Request, env: Env): Promise<Response> {
 
 async function mint(env: Env, d: Extract<Decision, { ok: true }>, who: Record<string, string>): Promise<Response> {
   try {
-    const key = await importPkcs8(env.APP_PRIVATE_KEY);
-    const jwt = await appJwt(env.APP_ID, key);
-    const t = await mintInstallationToken(jwt, env.APP_INSTALLATION_ID, d.repositories, d.permissions);
-    console.log(JSON.stringify({ event: "issued", ...who, rule: d.rule.name, repositories: t.repositories, permissions: t.permissions, expires_at: t.expires_at }));
+    const merger = d.rule.app === "merger";
+    const [appId, installation, pem] = merger
+      ? [env.MERGER_APP_ID, env.MERGER_APP_INSTALLATION_ID, env.MERGER_APP_PRIVATE_KEY]
+      : [env.APP_ID, env.APP_INSTALLATION_ID, env.APP_PRIVATE_KEY];
+    if (!appId || !installation || !pem) {
+      console.log(JSON.stringify({ event: "app_not_configured", ...who, rule: d.rule.name }));
+      return json(503, { error: "app not configured" });
+    }
+    const key = await importPkcs8(pem);
+    const jwt = await appJwt(appId, key);
+    const t = await mintInstallationToken(jwt, installation, d.repositories, d.permissions);
+    console.log(JSON.stringify({ event: "issued", ...who, rule: d.rule.name, app: d.rule.app ?? "bot", repositories: t.repositories, permissions: t.permissions, expires_at: t.expires_at }));
     return json(200, t);
   } catch (e) {
     console.log(JSON.stringify({ event: "mint_failed", ...who, reason: (e as Error).message }));
