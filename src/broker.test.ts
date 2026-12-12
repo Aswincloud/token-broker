@@ -208,8 +208,13 @@ test("nightly-local refuses the security-boundary repos", () => {
   }
 });
 
-test("nightly-local never grants workflows, administration or secrets", () => {
-  for (const perm of ["workflows", "administration", "secrets", "members", "constructor"]) {
+test("nightly-local grants workflows:write (CI edits), only for rotation repos", () => {
+  assert.equal(decideLocal({ repositories: ["shiptrack"], permissions: { workflows: "write" } }).ok, true);
+  assert.equal(decideLocal({ repositories: ["keys"], permissions: { workflows: "write" } }).ok, false);
+});
+
+test("nightly-local never grants administration or secrets", () => {
+  for (const perm of ["administration", "secrets", "members", "constructor"]) {
     assert.equal(decideLocal({ repositories: ["shiptrack"], permissions: { [perm]: "write" } }).ok, false, perm);
   }
 });
@@ -249,7 +254,7 @@ test("/local/token with the right secret still enforces the rule", async () => {
   const e = env({ LOCAL_NIGHTLY_SHA256: await sha(SECRET) });
   const r = await handle(localReq(`Bearer ${SECRET}`, { repositories: ["keys"], permissions: { contents: "write" } }), e);
   assert.equal(r.status, 403);
-  const r2 = await handle(localReq(`Bearer ${SECRET}`, { repositories: ["shiptrack"], permissions: { workflows: "write" } }), e);
+  const r2 = await handle(localReq(`Bearer ${SECRET}`, { repositories: ["shiptrack"], permissions: { administration: "write" } }), e);
   assert.equal(r2.status, 403);
 });
 
