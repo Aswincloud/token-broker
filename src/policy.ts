@@ -196,13 +196,16 @@ export const NIGHTLY_REPOS: string[] = [
 export const LOCAL_NIGHTLY_RULE = {
   name: "nightly-local",
   repositories: NIGHTLY_REPOS,
-  // Push a nightly/* branch and open a PR. No workflows/administration.
+  // Push a nightly/* branch and open a PR. workflows:write (owner decision,
+  // 2026-12-12) lets the agent edit CI; the runner only requests it on nights
+  // whose patch touches .github/workflows/ and flags those PRs. Note: workflows
+  // on the pushed branch run with repo secrets before review. No administration.
   // contents:write CAN merge via the API: "never merges" is the runner's
   // behaviour, backed by branch rules only where they exist (public repos
   // require a review the App cannot give or bypass; private repos on the Free
   // plan and repos without a review rule have none). Accepted because the
   // runner's host already holds an org-admin gh login, a strict superset.
-  permissions: { contents: "write", pull_requests: "write", metadata: "read" } as Record<string, Access>,
+  permissions: { contents: "write", pull_requests: "write", workflows: "write", metadata: "read" } as Record<string, Access>,
 };
 
 export function decideLocal(req: Request): Decision {
