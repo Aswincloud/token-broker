@@ -15,5 +15,8 @@ updates:
       - dependencies
       - github-actions
     groups:
+      # Minor/patch only: dependabot-merge leaves majors for a human, so a major
+      # in the same group would hold back a bump of the pinned auto-approve.
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
