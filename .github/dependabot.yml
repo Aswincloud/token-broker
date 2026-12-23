@@ -2,6 +2,9 @@ version: 2
 updates:
   # Keeps action pins current, including the auto-approve caller pinned to an
   # Aswincloud/.github release (bumped when a new vX.Y.Z tag is pushed there).
+  # NOT auto-merged here: token-broker is excluded from dependabot-merge
+  # (security boundary, see excludeRepos in src/policy.ts), so a maintainer must
+  # review and merge these PRs by hand, including auto-approve pin bumps.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
