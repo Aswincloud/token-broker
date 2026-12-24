@@ -72,7 +72,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   }
 
   const d = decide(claims, body);
-  const who = { repository: claims.repository, workflow: claims.job_workflow_ref, github_event: claims.event_name };
+  const who = { repository: claims.repository, workflow: claims.job_workflow_ref, github_event: claims.event_name, runner: claims.runner_environment ?? "unknown" };
   if (!d.ok) {
     console.log(JSON.stringify({ event: "denied", ...who, reason: d.reason }));
     return json(403, { error: "not allowed", reason: d.reason });

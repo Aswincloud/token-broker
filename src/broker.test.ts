@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decide, decideLocal, ORG, ORG_ID, type Claims, type Rule } from "./policy.ts";
+import { decide, decideLocal, ORG, ORG_ID, RULES, type Claims, type Rule } from "./policy.ts";
 import { handle, type Env } from "./worker.ts";
 import { ISSUER, verifyGithubOidc, type Jwk } from "./oidc.ts";
 import { appJwt, importPkcs8 } from "./github.ts";
@@ -39,6 +39,7 @@ const goodClaims = (over: Record<string, unknown> = {}) => ({
   job_workflow_ref: `${ORG}/.github/.github/workflows/update-readme.yml@refs/heads/main`,
   event_name: "schedule",
   ref: "refs/heads/main",
+  runner_environment: "github-hosted",
   ...over,
 });
 
@@ -99,6 +100,7 @@ const claims = (over: Partial<Claims> = {}): Claims => ({
   job_workflow_ref: `${ORG}/.github/.github/workflows/update-readme.yml@refs/heads/main`,
   event_name: "schedule",
   ref: "refs/heads/main",
+  runner_environment: "github-hosted",
   ...over,
 });
 const ask = { repositories: [".github"], permissions: { contents: "write" as const } };
@@ -321,4 +323,34 @@ test("dependabot-merge: never workflows/administration/secrets", () => {
 test("bot rules mint with aswincloud-bot, not the merger App", () => {
   const bot = decide(claims(), ask);
   assert.equal(bot.ok && (bot.rule.app ?? "bot"), "bot");
+});
+
+// ---------------- Runner environment (GitHub-hosted only, unless a rule opts in) ----------------
+
+test("refuses a self-hosted job, or one without a runner_environment claim, on a GitHub-hosted-only rule", () => {
+  const self = decide(claims({ runner_environment: "self-hosted" }), ask);
+  assert.equal(self.ok, false);
+  assert.match(!self.ok ? self.reason : "", /runner self-hosted is not allowed for update-readme/);
+  const { runner_environment: _drop, ...noClaim } = claims();
+  const missing = decide(noClaim as Claims, ask);
+  assert.equal(missing.ok, false);
+  assert.match(!missing.ok ? missing.reason : "", /runner unknown is not allowed/);
+  assert.equal(decide(claims(), ask).ok, true);
+});
+
+test("dependabot-merge still works from the self-hosted pool, scoped to the caller", () => {
+  const d = decide(dmerge("provision", { runner_environment: "self-hosted" }), own("provision"));
+  assert.equal(d.ok, true);
+  assert.equal(decide(dmerge("provision", { runner_environment: "self-hosted" }), own("shiptrack")).ok, false);
+});
+
+test("only dependabot-merge opts in to self-hosted runners", () => {
+  assert.deepEqual(RULES.filter((r) => r.allowSelfHosted).map((r) => r.name), ["dependabot-merge"]);
+});
+
+test("OIDC verification passes runner_environment through, and omits it when absent", async () => {
+  const withIt = await verifyGithubOidc(await sign(goodClaims({ runner_environment: "self-hosted" })), AUD, jwks, now);
+  assert.equal(withIt.runner_environment, "self-hosted");
+  const without = await verifyGithubOidc(await sign(goodClaims({ runner_environment: undefined })), AUD, jwks, now);
+  assert.equal("runner_environment" in without, false);
 });
