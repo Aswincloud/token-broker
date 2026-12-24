@@ -368,3 +368,35 @@ test("OIDC verification passes runner_environment through, and omits it when abs
   const vis = await verifyGithubOidc(await sign(goodClaims({ repository_visibility: "private" })), AUD, jwks, now);
   assert.equal(vis.repository_visibility, "private");
 });
+
+// ---------------- Daily perf-data merge (ttnn-performance-dashboard only) ----------------
+
+const PD_REF = `${ORG}/ttnn-performance-dashboard/.github/workflows/daily-eltwise-perf.yml@refs/heads/main`;
+const perf = (over: Partial<Claims> = {}) =>
+  claims({ repository: `${ORG}/ttnn-performance-dashboard`, job_workflow_ref: PD_REF, event_name: "workflow_dispatch", ...over });
+
+test("perf-data-merge: the daily perf workflow gets a merger token for its own repo only", () => {
+  const d = decide(perf(), own("ttnn-performance-dashboard"));
+  assert.equal(d.ok, true);
+  assert.equal(d.ok && d.rule.name, "perf-data-merge");
+  assert.equal(d.ok && d.rule.app, "merger");
+  assert.equal(decide(perf(), own("shiptrack")).ok, false);
+  assert.equal(decide(perf(), { repositories: ["ttnn-performance-dashboard", "shiptrack"], permissions: { contents: "write" } }).ok, false);
+});
+
+test("perf-data-merge: refuses other refs, workflows, repos, events and self-hosted runners", () => {
+  const ask = own("ttnn-performance-dashboard");
+  assert.equal(decide(perf({ job_workflow_ref: PD_REF.replace("refs/heads/main", "refs/heads/evil") }), ask).ok, false);
+  assert.equal(decide(perf({ job_workflow_ref: PD_REF.replace("daily-eltwise-perf", "other") }), ask).ok, false);
+  assert.equal(decide(perf({ repository: `${ORG}/resume` }), own("resume")).ok, false);
+  for (const event_name of ["schedule", "push", "pull_request", "pull_request_target"]) {
+    assert.equal(decide(perf({ event_name }), ask).ok, false, event_name);
+  }
+  assert.equal(decide(perf({ runner_environment: "self-hosted" }), ask).ok, false);
+});
+
+test("perf-data-merge: never workflows, administration or secrets", () => {
+  for (const p of ["workflows", "administration", "secrets"]) {
+    assert.equal(decide(perf(), { repositories: ["ttnn-performance-dashboard"], permissions: { [p]: "write" } }).ok, false, p);
+  }
+});
