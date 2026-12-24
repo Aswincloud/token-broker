@@ -89,6 +89,7 @@ export async function verifyGithubOidc(
     job_workflow_ref: c.job_workflow_ref as string,
     event_name: c.event_name as string,
     ref: c.ref as string,
+    ...(typeof c.runner_environment === "string" ? { runner_environment: c.runner_environment } : {}),
   };
 }
 

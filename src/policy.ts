@@ -38,6 +38,13 @@ export interface Rule {
    * review rule, so only rules that exist to merge may name it.
    */
   app?: "bot" | "merger";
+  /**
+   * Allow jobs on self-hosted runners (OIDC claim runner_environment
+   * "self-hosted"). Default false: only GitHub-hosted runners, whose VMs are
+   * fresh and GitHub-operated. A self-hosted machine that is compromised could
+   * otherwise request tokens for every job it runs.
+   */
+  allowSelfHosted?: boolean;
 }
 
 export const ORG = "Aswincloud";
@@ -70,6 +77,9 @@ export const RULES: Rule[] = [
     repository: "*",
     excludeRepos: [".github", "token-broker", "keys", "gh-org-guard"],
     jobWorkflowRef: wf(".github", "dependabot-merge.yml"),
+    // Private repos run it on the self-hosted Oracle pool once their free
+    // minutes run out; the token is scoped to the calling repo either way.
+    allowSelfHosted: true,
     events: ["pull_request_target"],
     repositories: [],
     permissions: { contents: "write", pull_requests: "write", checks: "read", metadata: "read" },
@@ -85,6 +95,8 @@ export interface Claims {
   job_workflow_ref: string;
   event_name: string;
   ref: string;
+  /** "github-hosted" or "self-hosted"; absent is treated as self-hosted. */
+  runner_environment?: string;
 }
 
 export interface Request {
@@ -110,6 +122,9 @@ export function decide(claims: Claims, req: Request, rules: Rule[] = RULES): Dec
   if (!rule) return { ok: false, reason: "no rule for this workflow" };
   if (!rule.events.includes(claims.event_name)) {
     return { ok: false, reason: `event ${claims.event_name} is not allowed for ${rule.name}` };
+  }
+  if (claims.runner_environment !== "github-hosted" && !rule.allowSelfHosted) {
+    return { ok: false, reason: `runner ${claims.runner_environment ?? "unknown"} is not allowed for ${rule.name}` };
   }
   // A reusable-workflow rule only ever grants the caller's own repository.
   return withinRule(rule.repository === "*" ? { ...rule, repositories: [own] } : rule, req);
