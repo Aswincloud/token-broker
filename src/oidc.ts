@@ -90,6 +90,7 @@ export async function verifyGithubOidc(
     event_name: c.event_name as string,
     ref: c.ref as string,
     ...(typeof c.runner_environment === "string" ? { runner_environment: c.runner_environment } : {}),
+    ...(typeof c.repository_visibility === "string" ? { repository_visibility: c.repository_visibility } : {}),
   };
 }
 

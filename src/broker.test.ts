@@ -338,10 +338,22 @@ test("refuses a self-hosted job, or one without a runner_environment claim, on a
   assert.equal(decide(claims(), ask).ok, true);
 });
 
-test("dependabot-merge still works from the self-hosted pool, scoped to the caller", () => {
-  const d = decide(dmerge("provision", { runner_environment: "self-hosted" }), own("provision"));
-  assert.equal(d.ok, true);
-  assert.equal(decide(dmerge("provision", { runner_environment: "self-hosted" }), own("shiptrack")).ok, false);
+test("dependabot-merge still works from the self-hosted pool for a PRIVATE repo, scoped to the caller", () => {
+  const priv = { runner_environment: "self-hosted", repository_visibility: "private" };
+  assert.equal(decide(dmerge("provision", priv), own("provision")).ok, true);
+  assert.equal(decide(dmerge("provision", priv), own("shiptrack")).ok, false);
+});
+
+test("dependabot-merge on a self-hosted runner is refused for a public repo or an unknown visibility", () => {
+  // A repo admin could register their own runner and point the job at it; on a
+  // public repo the merger token would bypass code-owner review.
+  const pub = decide(dmerge("shiptrack", { runner_environment: "self-hosted", repository_visibility: "public" }), own("shiptrack"));
+  assert.equal(pub.ok, false);
+  assert.match(!pub.ok ? pub.reason : "", /self-hosted is not allowed for dependabot-merge on a public repo/);
+  assert.equal(decide(dmerge("shiptrack", { runner_environment: "self-hosted" }), own("shiptrack")).ok, false);
+  assert.equal(decide(dmerge("shiptrack", { runner_environment: "self-hosted", repository_visibility: "internal" }), own("shiptrack")).ok, false);
+  // GitHub-hosted is unaffected by visibility.
+  assert.equal(decide(dmerge("shiptrack", { repository_visibility: "public" }), own("shiptrack")).ok, true);
 });
 
 test("only dependabot-merge opts in to self-hosted runners", () => {
@@ -353,4 +365,6 @@ test("OIDC verification passes runner_environment through, and omits it when abs
   assert.equal(withIt.runner_environment, "self-hosted");
   const without = await verifyGithubOidc(await sign(goodClaims({ runner_environment: undefined })), AUD, jwks, now);
   assert.equal("runner_environment" in without, false);
+  const vis = await verifyGithubOidc(await sign(goodClaims({ repository_visibility: "private" })), AUD, jwks, now);
+  assert.equal(vis.repository_visibility, "private");
 });
